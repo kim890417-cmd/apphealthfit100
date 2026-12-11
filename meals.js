@@ -29,8 +29,37 @@ function render(){renderDailyHome();if($('mealPlanner'))renderMeals();if($('meal
 function dialog(title,body,submit='저장하기',onSave){const old=$('mealDialog');if(old)old.remove();const d=document.createElement('dialog');d.id='mealDialog';d.className='meal-dialog';d.innerHTML='<form id="mealForm"><div class="meal-dialog-heading"><div><span class="meal-kicker">MY HEALTH NOTE</span><h2>'+esc(title)+'</h2></div><button type="button" data-close-meal aria-label="닫기">×</button></div><div class="meal-form-fields">'+body+'</div><p class="meal-form-error" role="alert"></p>'+(submit?'<button type="submit" class="meal-button primary meal-form-submit">'+esc(submit)+'</button>':'')+'</form>';document.body.append(d);d.showModal();d.querySelector('[data-close-meal]').onclick=()=>d.close();d.addEventListener('click',e=>{if(e.target===d)d.close()});d.querySelector('form').onsubmit=e=>{e.preventDefault();try{onSave?.(new FormData(e.target),d)}catch(err){d.querySelector('.meal-form-error').textContent=err.message;}};return d;}
 function field(name,label,value='',type='text',extra=''){return '<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+esc(value??'')+'" '+extra+'></label>';}
 function nutritionFields(n={}){return '<div class="meal-nutrient-fields">'+C.nutrients.map(k=>field(k,labels[k]+' ('+units[k]+')',n[k],'number','min="0" step="any" max="100000"')).join('')+'</div>';}
-function entryEditor(slot,id){const e=id?state.entries.find(x=>x.id===id):null;const d=dialog(e?'식사 기록 수정':slots[slot]+' 식단 추가',field('date','날짜',e?.date||day,'date','required')+'<label>식사 시간<select name="slot">'+Object.entries(slots).map(([k,v])=>'<option value="'+k+'" '+((e?.slot||slot)===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><label>내 식품에서 선택 (선택사항)<select name="foodId"><option value="">직접 입력</option>'+state.foods.map(f=>'<option value="'+esc(f.id)+'">'+esc(f.name)+'</option>').join('')+'</select></label>'+field('name','먹을 음식·먹은 음식',e?.name||'','text','required maxlength="180"')+field('grams','먹은 양 (g, 선택사항)',e?.grams,'number','min="0.1" max="5000" step="any"')+'<label>상태<select name="status"><option value="planned" '+(e?.status!=='eaten'?'selected':'')+'>먹을 계획</option><option value="eaten" '+(e?.status==='eaten'?'selected':'')+'>먹었어요</option></select></label><details class="meal-details" '+(e&&Object.values(e.nutrients||{}).some(x=>x!=null)?'open':'')+'><summary>영양정보 직접 입력 (선택)</summary><p>위에 입력한 1회분 전체의 영양값입니다. 모르는 값은 비워두세요. 내 식품을 선택하면 100g 기준으로 자동 환산합니다.</p>'+nutritionFields(e?.nutrients)+'</details><label>메모<textarea name="memo" maxlength="2000" placeholder="식사 사진 대신 메모로 간단하게 남겨도 좋아요.">'+esc(e?.memo||'')+'</textarea></label>'+(e?'<button type="button" class="meal-delete" id="deleteMeal">이 기록 삭제</button>':''),'식단에 저장',(f,d)=>{const date=f.get('date');if(!C.validDate(date))throw Error('날짜를 확인해주세요.');const food=state.foods.find(x=>x.id===f.get('foodId'));const grams=f.get('grams')===''?null:C.quantity(f.get('grams'),false,5000);if(food&&!grams)throw Error('내 식품을 선택했다면 먹은 양(g)을 입력해주세요.');const values=food?C.scale(food,grams):C.nutrientValues(Object.fromEntries(f));const record={id:e?.id||'m-'+crypto.randomUUID(),date,slot:f.get('slot'),name:f.get('name').trim(),status:f.get('status'),grams,nutrients:values,memo:f.get('memo'),foodId:food?.id||e?.foodId||null};if(!record.name)throw Error('음식 이름을 입력해주세요.');if(mutate(s=>{if(e)s.entries[s.entries.findIndex(x=>x.id===e.id)]=record;else s.entries.push(record);})){day=date;render();d.close();notify('식단을 저장했어요.');}});
- const form=d.querySelector('form');form.elements.foodId.onchange=()=>{const food=state.foods.find(f=>f.id===form.elements.foodId.value);if(food){form.elements.name.value=food.name;form.elements.grams.value=100;updateFoodValues();}};function updateFoodValues(){const food=state.foods.find(f=>f.id===form.elements.foodId.value);if(!food)return;try{const n=C.scale(food,form.elements.grams.value);for(const k of C.nutrients){form.elements[k].value=n[k]==null?'':Number(n[k].toFixed(3));}}catch(_){}}form.elements.grams.oninput=updateFoodValues;if(e)d.querySelector('#deleteMeal').onclick=()=>{if(confirm('이 식사 기록을 삭제할까요?')&&mutate(s=>s.entries=s.entries.filter(x=>x.id!==e.id)))d.close();};}
+function entryEditor(slot,id,official=null,onSave){
+ const e=id?state.entries.find(x=>x.id===id):null;
+ const reference=official?{
+  name:official.name,source:official.source,nutrients:C.nutrientValues(official.nutrients)
+ }:e?.officialFood;
+ const preset=e||(official&&{
+  name:reference.name,status:'eaten',grams:official.grams,
+  nutrients:C.scale(reference,official.grams),memo:reference.source
+ });
+ const d=dialog(e?'식사 기록 수정':slots[slot]+' 식단 추가',field('date','날짜',e?.date||day,'date','required')+'<label>식사 시간<select name="slot">'+Object.entries(slots).map(([k,v])=>'<option value="'+k+'" '+((e?.slot||slot)===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><label>내 식품에서 선택 (선택사항)<select name="foodId"><option value="">직접 입력</option>'+state.foods.map(f=>'<option value="'+esc(f.id)+'">'+esc(f.name)+'</option>').join('')+'</select></label>'+field('name','먹을 음식·먹은 음식',preset?.name||'','text','required maxlength="180"')+field('grams','먹은 양 (g, 선택사항)',preset?.grams,'number','min="0.1" max="5000" step="any"')+'<label>상태<select name="status"><option value="planned" '+(preset?.status!=='eaten'?'selected':'')+'>먹을 계획</option><option value="eaten" '+(preset?.status==='eaten'?'selected':'')+'>먹었어요</option></select></label><details class="meal-details" '+(preset&&Object.values(preset.nutrients||{}).some(x=>x!=null)?'open':'')+'><summary>영양정보 (선택)</summary><p>모르는 값은 비워두세요. 공식 식품과 내 식품을 선택하면 먹은 양에 맞춰 자동 계산합니다.</p>'+nutritionFields(preset?.nutrients)+'</details><label>메모<textarea name="memo" maxlength="2000" placeholder="식사 사진 대신 메모로 간단하게 남겨도 좋아요.">'+esc(preset?.memo||'')+'</textarea></label>'+(e?'<button type="button" class="meal-delete" id="deleteMeal">이 기록 삭제</button>':''),'식단에 저장',(f,d)=>{const date=f.get('date');if(!C.validDate(date))throw Error('날짜를 확인해주세요.');const food=state.foods.find(x=>x.id===f.get('foodId'));const grams=f.get('grams')===''?null:C.quantity(f.get('grams'),false,5000);
+ const source=!food&&reference?.name===f.get('name').trim()?reference:null;
+ const basis=food||source;
+ if(basis&&!grams)throw Error('먹은 양(g)을 입력해주세요.');
+ const values=basis?C.scale(basis,grams):C.nutrientValues(Object.fromEntries(f));
+ const record={id:e?.id||'m-'+crypto.randomUUID(),date,slot:f.get('slot'),name:f.get('name').trim(),status:f.get('status'),grams,nutrients:values,memo:f.get('memo'),foodId:food?.id||e?.foodId||null};if(!record.name)throw Error('음식 이름을 입력해주세요.');if(source)record.officialFood=source;if(mutate(s=>{if(e)s.entries[s.entries.findIndex(x=>x.id===e.id)]=record;else s.entries.push(record);})){day=date;render();d.close();onSave?.();notify('식단을 저장했어요.');}});
+ const form=d.querySelector('form');form.elements.foodId.onchange=()=>{const food=state.foods.find(f=>f.id===form.elements.foodId.value);if(food){form.elements.name.value=food.name;form.elements.grams.value=100;updateFoodValues();}};function updateFoodValues(){
+  const food=state.foods.find(item=>item.id===form.elements.foodId.value);
+  const basis=food||(reference?.name===form.elements.name.value.trim()?reference:null);
+  const wasCalculated=form.elements.kcal.readOnly;
+  const grams=Number(form.elements.grams.value);
+  const values=basis&&grams>0&&grams<=5000?C.scale(basis,grams):null;
+  for(const key of C.nutrients){
+   const field=form.elements[key];
+   field.readOnly=Boolean(basis);
+   if(basis||wasCalculated)field.value=values?.[key]==null?'':Number(values[key].toFixed(3));
+  }
+ }
+ form.elements.grams.oninput=updateFoodValues;
+ form.elements.name.addEventListener('input',updateFoodValues);
+ if(reference)updateFoodValues();
+ if(e)d.querySelector('#deleteMeal').onclick=()=>{if(confirm('이 식사 기록을 삭제할까요?')&&mutate(s=>s.entries=s.entries.filter(x=>x.id!==e.id)))d.close();};}
 function foodEditor(id){const food=state.foods.find(x=>x.id===id);dialog(food?'내 식품 수정':'내 식품 등록',field('name','식품·제품 이름',food?.name||'','text','required maxlength="180"')+'<p class="meal-form-hint">아래 값은 모두 식품 <strong>100g 기준</strong>입니다. 제품 표시의 기준량을 먼저 확인해주세요. 모르는 값은 비워두세요.</p>'+nutritionFields(food?.nutrients)+field('source','확인한 출처·제품 표시 메모',food?.source||'','text','maxlength="500"'),'식품 저장',(f,d)=>{const x={id:food?.id||'f-'+crypto.randomUUID(),name:f.get('name').trim(),nutrients:C.nutrientValues(Object.fromEntries(f)),source:f.get('source')};if(!x.name)throw Error('이름을 입력해주세요.');if(mutate(s=>{if(food)s.foods[s.foods.findIndex(a=>a.id===id)]=x;else s.foods.push(x);})){d.close();notify('식품을 저장했어요. 기존 식사 기록의 영양값은 그대로 보관됩니다.');}});}
 async function photoData(file){if(file.size>8*1024*1024)throw Error('8MB 이하 사진을 선택해주세요.');if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('JPG·PNG·WebP 사진을 선택해주세요.');const bitmap=await createImageBitmap(file),canvas=document.createElement('canvas'),ratio=Math.min(1,800/Math.max(bitmap.width,bitmap.height));canvas.width=Math.round(bitmap.width*ratio);canvas.height=Math.round(bitmap.height*ratio);canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();return canvas.toDataURL('image/jpeg',.75);}
 function recipeEditor(id){const r=state.recipes.find(x=>x.id===id);let image=r?.image||'';const d=dialog(r?'레시피 수정':'새 레시피',field('title','레시피 이름',r?.title||'','text','required maxlength="180"')+'<div class="meal-field-row">'+field('servings','인분',r?.servings||1,'number','min="0.1" max="100" step="any" required')+field('minutes','조리 시간 (분)',r?.minutes||0,'number','min="0" max="10000" required')+'</div><label>재료 (한 줄에 재료명, 수량, 단위)<textarea name="ingredients" placeholder="밥, 200, g\n달걀, 2, 개">'+esc((r?.ingredients||[]).map(x=>x.name+', '+x.amount+', '+x.unit).join('\n'))+'</textarea></label><label>만드는 순서<textarea name="steps" maxlength="10000">'+esc(r?.steps||'')+'</textarea></label><label>내 메모<textarea name="note" maxlength="2000">'+esc(r?.note||'')+'</textarea></label><label>직접 찍은 사진 (선택)<input id="mealRecipePhoto" type="file" accept="image/jpeg,image/png,image/webp"></label><p class="meal-form-hint" id="recipePhotoStatus">사진은 이 기기에 저장하며 서버에 보내지 않습니다.</p>','레시피 저장',(f,d)=>{const data={id:r?.id||'r-'+crypto.randomUUID(),title:f.get('title').trim(),servings:C.quantity(f.get('servings')),minutes:C.quantity(f.get('minutes')),ingredients:C.ingredients(f.get('ingredients')),steps:f.get('steps'),note:f.get('note'),favorite:r?.favorite||false,image};if(!data.title||!data.servings)throw Error('이름과 인분을 확인해주세요.');if(mutate(s=>{if(r)s.recipes[s.recipes.findIndex(x=>x.id===id)]=data;else s.recipes.unshift(data);})){d.close();notify('레시피를 저장했어요.');}});d.querySelector('#mealRecipePhoto').onchange=async e=>{if(!e.target.files[0])return;const save=d.querySelector('[type=submit]');save.disabled=true;try{image=await photoData(e.target.files[0]);d.querySelector('#recipePhotoStatus').textContent='사진을 준비했어요. 저장을 눌러주세요.';}catch(e){d.querySelector('#recipePhotoStatus').textContent=e.message;}finally{save.disabled=false;}};}
@@ -50,9 +79,44 @@ function health(){go('tabHome');}
 const actions={week:()=>{view='week';render()},month:()=>{view='month';render()},prev:()=>{day=view==='week'?C.shift(day,-7):C.shiftMonth(day,-1);render()},next:()=>{day=view==='week'?C.shift(day,7):C.shiftMonth(day,1);render()},today:()=>{day=C.localDate();render()},goals,copy,copyweek:()=>{let count=0;if(mutate(s=>{for(const d of C.week(day))count+=C.copyDay(s.entries,d,C.shift(d,7));}))notify(count+'개 메뉴를 다음 주 계획에 복사했어요.');},health,weights:()=>go('tabLogs'),routines:()=>go('tabRoutine'),returnmeals:()=>go('tabMeals'),recipes:()=>{recipeView='recipes';render()},foods:()=>{recipeView='foods';render()},shopping:()=>{recipeView='shopping';render()},all:()=>{filter='all';render()},favorite:()=>{filter='favorite';render()},newrecipe:()=>recipeEditor(),newfood:()=>foodEditor(),newgrocery:groceryNew,clearshopping:()=>{mutate(s=>s.shopping=s.shopping.filter(x=>!x.checked))},sharegroceries:()=>shareText('건강노트 · 장보기\n'+state.shopping.map(x=>(x.checked?'✓ ':'□ ')+x.name+' '+fmt(x.amount)+' '+x.unit).join('\n')),image:exportImage,backup,downloadbackup:()=>download(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),'건강노트-식단백업-'+C.localDate()+'.json')};
 
 function recentEntries(){const seen=new Set();return state.entries.map((e,i)=>({...e,_order:i})).filter(e=>e.status==='eaten'&&e.date<=C.localDate()).sort((a,b)=>b.date.localeCompare(a.date)||b._order-a._order).filter(e=>{const k=e.name+'|'+(e.foodId||'');if(seen.has(k))return false;seen.add(k);return true}).slice(0,8);}
-function renderDailyHome(){const host=$('dailyMealHome');if(!host)return;const today=C.localDate(),list=state.entries.filter(e=>e.date===today),eaten=list.filter(e=>e.status==='eaten'),planned=list.filter(e=>e.status==='planned'),total=C.totals(eaten);host.innerHTML='<div class="daily-heading"><div><span>'+dateLabel(today)+'</span><h2>오늘 식단</h2></div><img src="assets/note-meal.webp" alt="식단 노트 캐릭터"></div><div class="daily-summary-line"><span>먹은 음식 <b>'+eaten.length+'</b></span><i></i><span>먹을 계획 <b>'+planned.length+'</b></span><i></i><span>열량 <b>'+(total.kcal.known?fmt(total.kcal.value)+' kcal':'—')+'</b></span></div>'+(list.length?'<div class="daily-home-list">'+list.slice(0,4).map(e=>'<div><span>'+slots[e.slot]+'</span><strong>'+esc(e.name)+'</strong><small class="'+(e.status==='eaten'?'is-eaten':'is-planned')+'">'+(e.status==='eaten'?'먹었어요':'계획')+'</small></div>').join('')+'</div>':'<p class="daily-home-empty">첫 메뉴를 기록하면 오늘의 식단 카드가 채워져요.</p>')+'<div class="daily-home-actions"><button data-daily-add="lunch">＋ 식단 기록</button><button data-daily-plan>식단표 보기 →</button><button data-daily-share>'+(list.length?'오늘 식단 공유':'식단 카드 만들기')+'</button></div>';}
+function renderDailyHome(){
+ const host=$('dailyMealHome');
+ if(!host)return;
+ const today=C.localDate();
+ const list=state.entries.filter(entry=>entry.date===today);
+ const eaten=list.filter(entry=>entry.status==='eaten');
+ const planned=list.length-eaten.length;
+ const total=C.totals(eaten);
+ const basics=['protein','carbs','fat'];
+ const partial=eaten.length&&['kcal',...basics].some(key=>!total[key].complete);
+ const recents=recentEntries().slice(0,3);
+ host.innerHTML=
+  '<div class="daily-heading"><div><span>'+dateLabel(today)+'</span><h2>오늘 식단</h2></div>'+
+  '<img src="assets/note-meal.webp" alt=""></div>'+
+  '<div class="daily-summary-line"><span>먹은 음식 <b>'+eaten.length+'</b></span><i></i>'+
+  '<span>먹을 계획 <b>'+planned+'</b></span><i></i><span>열량 <b>'+
+  (total.kcal.known?fmt(total.kcal.value)+' kcal':'—')+'</b></span></div>'+
+  '<dl class="daily-home-macros">'+basics.map(key=>'<div><dt>'+labels[key]+'</dt><dd>'+
+   (total[key].known?fmt(total[key].value)+' g':'—')+'</dd></div>').join('')+'</dl>'+
+  (partial?'<p class="daily-home-note">일부 영양값이 입력되지 않아 확인된 값만 합산했어요.</p>':'')+
+  '<div class="daily-home-actions"><button data-home-food-search>음식 검색</button>'+
+  '<button data-daily-add="lunch">직접 기록</button></div>'+
+  (recents.length?'<div class="daily-home-recent"><h3>최근 먹은 음식</h3><div class="daily-recents">'+
+   recents.map(entry=>'<button data-recent-meal="'+esc(entry.id)+'">'+esc(entry.name)+
+    (entry.grams?'<small>'+fmt(entry.grams)+' g</small>':'')+'</button>').join('')+'</div></div>':'')+
+  (list.length?'<ul class="daily-home-list">'+list.slice(0,4).map(entry=>'<li><span>'+slots[entry.slot]+
+   '</span><strong>'+esc(entry.name)+'</strong><small class="'+(entry.status==='eaten'?'is-eaten':'is-planned')+'">'+
+   (entry.status==='eaten'?'먹었어요':'계획')+'</small></li>').join('')+'</ul>':'')+
+  '<div class="daily-home-links"><button data-daily-plan>식단표 보기 →</button>'+
+   (list.length?'<button data-daily-share>오늘 식단 공유</button>':'')+'</div>';
+}
 function dailyQuickTools(){const recent=recentEntries();return '<details class="meal-quick-tools"><summary>빠른 기록 도구 <span>최근 음식 · 어제 식단</span></summary><p>최근 먹은 메뉴를 다시 기록하거나 어제 식단을 오늘 계획으로 가져올 수 있어요.</p><div class="daily-recents">'+recent.map(e=>'<button data-recent-meal="'+esc(e.id)+'">'+esc(e.name)+'<small>'+(e.grams?fmt(e.grams)+'g':'양 미입력')+'</small></button>').join('')+'</div>'+(recent.length?'':'<p class="daily-note">먹은 음식을 기록하면 최근 메뉴가 여기에 모여요.</p>')+'<div class="daily-actions"><button data-daily-copy>어제 식단 가져오기</button><button data-daily-search>공식 음식 영양정보 검색</button></div></details>';}
-function reuseRecent(id){const source=state.entries.find(e=>e.id===id);if(!source)return;day=C.localDate();entryEditor(source.slot);const f=$('mealForm');f.elements.name.value=source.name;f.elements.grams.value=source.grams||'';f.elements.status.value='eaten';for(const k of C.nutrients)f.elements[k].value=source.nutrients?.[k]??'';const hint=document.createElement('p');hint.className='meal-form-hint';hint.textContent='최근 기록의 영양값을 가져왔어요. 같은 음식·조리 상태일 때만 사용하세요. 날짜와 끼니를 확인해 주세요.';f.querySelector('.meal-form-fields').prepend(hint);const old=f.elements.grams.oninput;f.elements.grams.oninput=()=>{if(f.elements.foodId.value){old();return;}if(source.grams>0){const n=Number(f.elements.grams.value);for(const k of C.nutrients)f.elements[k].value=source.nutrients?.[k]==null||!(n>0)?'':Number((source.nutrients[k]*n/source.grams).toFixed(3));}else{for(const k of C.nutrients)f.elements[k].value='';hint.textContent='이전 기록에 기준 중량이 없어 자동 환산할 수 없어요. 현재 분량의 영양값을 확인해 입력하세요.';}};}
+function reuseRecent(id){const source=state.entries.find(e=>e.id===id);if(!source)return;day=C.localDate();
+ if(source.officialFood&&source.grams>0){
+  entryEditor(source.slot,null,{...source.officialFood,grams:source.grams});
+  return;
+ }
+ entryEditor(source.slot);const f=$('mealForm');f.elements.name.value=source.name;f.elements.grams.value=source.grams||'';f.elements.status.value='eaten';for(const k of C.nutrients)f.elements[k].value=source.nutrients?.[k]??'';const hint=document.createElement('p');hint.className='meal-form-hint';hint.textContent='최근 기록의 영양값을 가져왔어요. 같은 음식·조리 상태일 때만 사용하세요. 날짜와 끼니를 확인해 주세요.';f.querySelector('.meal-form-fields').prepend(hint);const old=f.elements.grams.oninput;f.elements.grams.oninput=()=>{if(f.elements.foodId.value){old();return;}if(source.grams>0){const n=Number(f.elements.grams.value);for(const k of C.nutrients)f.elements[k].value=source.nutrients?.[k]==null||!(n>0)?'':Number((source.nutrients[k]*n/source.grams).toFixed(3));}else{for(const k of C.nutrients)f.elements[k].value='';hint.textContent='이전 기록에 기준 중량이 없어 자동 환산할 수 없어요. 현재 분량의 영양값을 확인해 입력하세요.';}};}
 function copyYesterday(){const today=C.localDate(),yesterday=C.shift(today,-1),items=state.entries.filter(e=>e.date===yesterday);if(!items.length){notify('어제 식단이 없어요. 오늘 메뉴부터 기록해보세요.');return;}dialog('어제 식단을 오늘 계획으로', '<p>'+dateLabel(yesterday)+'의 '+items.length+'개 메뉴를 오늘의 먹을 계획으로 가져옵니다. 기존 기록은 유지하며, 이미 가져온 메뉴는 중복 추가하지 않아요.</p><ul>'+items.map(e=>'<li>'+esc(slots[e.slot])+' · '+esc(e.name)+'</li>').join('')+'</ul><p>오늘 실제로 먹은 뒤 양을 확인하고 ‘먹었어요’를 눌러주세요.</p>','오늘 계획에 추가',(f,d)=>{let count=0;if(mutate(x=>{count=C.copyDay(x.entries,yesterday,today)})){d.close();notify(count?count+'개 메뉴를 오늘 계획에 추가했어요.':'이미 가져온 메뉴입니다.');}});}
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.dailyAdd){day=C.localDate();entryEditor(b.dataset.dailyAdd);$('mealForm').elements.status.value='eaten';}if(b.dataset.dailyEdit)entryEditor(null,b.dataset.dailyEdit);if(b.dataset.recentMeal)reuseRecent(b.dataset.recentMeal);if(b.hasAttribute('data-daily-copy'))copyYesterday();if(b.hasAttribute('data-daily-plan')){day=C.localDate();render();go('tabMeals');}if(b.hasAttribute('data-daily-share'))shareDailyMeal();if(b.hasAttribute('data-daily-search'))officialCatalog('foods');});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)renderDailyHome()});
@@ -60,7 +124,7 @@ setInterval(()=>renderDailyHome(),60000);
 
 function install(){
  $('contentViewport').insertAdjacentHTML('beforeend','<section class="tab-panel" id="tabMeals"><div id="mealPlanner"></div></section><section class="tab-panel" id="tabRecipes"><div id="mealRecipes"></div></section>');
- const entry=document.createElement('section');entry.className='health-meal-entry';entry.setAttribute('aria-labelledby','homeMealTitle');entry.innerHTML='<div><span class="health-meal-eyebrow">건강노트 · 목적별 식단</span><h2 id="homeMealTitle">내 목적에 맞는<br>식단을 찾아봐요.</h2><p>체중 관리, 운동 식단, 질환별 식사와 레시피를 둘러보세요.</p><div class="meal-home-actions"><button data-open-meal-panel="tabMeals">식단 짜기 <span>→</span></button><button data-open-meal-panel="tabRecipes" data-open-recipes="foods">영양정보 검색 <span>⌕</span></button></div><div class="meal-intent-label">내 목적에 맞게 둘러보기</div><div class="meal-intents"><button data-meal-intent="weight">체중 관리</button><button data-meal-intent="exercise">운동 식단</button><button data-meal-intent="conditions">질환별 식사</button><button data-open-meal-panel="tabRecipes" data-open-recipes="recipes">레시피 찾기</button></div></div><img src="assets/note-meal.webp" alt="식단 노트를 펼친 노트 고양이">';
+ const entry=document.createElement('section');entry.className='health-meal-entry';entry.setAttribute('aria-labelledby','homeMealTitle');entry.innerHTML='<div><span class="health-meal-eyebrow">건강노트 · 목적별 식단</span><h2 id="homeMealTitle">내 목적에 맞는<br>식단을 찾아봐요.</h2><p>체중 관리, 운동 식단, 질환별 식사와 레시피를 둘러보세요.</p><div class="meal-home-actions"><button data-open-meal-panel="tabMeals">식단 짜기 <span>→</span></button><button data-home-food-search>영양정보 검색 <span>⌕</span></button></div><div class="meal-intent-label">내 목적에 맞게 둘러보기</div><div class="meal-intents"><button data-meal-intent="weight">체중 관리</button><button data-meal-intent="exercise">운동 식단</button><button data-meal-intent="conditions">질환별 식사</button><button data-open-meal-panel="tabRecipes" data-open-recipes="recipes">레시피 찾기</button></div></div><img src="assets/note-meal.webp" alt="식단 노트를 펼친 노트 고양이">';
  const daily=document.createElement('section');daily.id='dailyMealHome';$('tabHome').prepend(daily);
  daily.after(entry);
  const homeTools=document.createElement('details');homeTools.className='home-health-tools';homeTools.innerHTML='<summary><span><strong>물·체중·생활 루틴</strong><small>필요한 기록 도구만 펼쳐보기</small></span><i aria-hidden="true">＋</i></summary>';
@@ -76,20 +140,35 @@ document.addEventListener('change',e=>{if(e.target.dataset.grocery)mutate(s=>s.s
 document.addEventListener('input',e=>{if(e.target.id==='mealRecipeSearch'){const pos=e.target.selectionStart;query=e.target.value;renderRecipes();const input=$('mealRecipeSearch');input.focus();input.setSelectionRange(pos,pos);}});
 window.addEventListener('storage',e=>{if(e.key===KEY){try{state=C.validate(JSON.parse(e.newValue));render();}catch(_){notify('다른 화면의 기록을 불러오지 못했습니다.');}}});
 
+let catalogReturnTab='tabRecipes';
 function officialCatalog(mode='recipes',initialQuery=''){
- let panel=$('tabFoodCatalog');if(!panel){panel=document.createElement('section');panel.id='tabFoodCatalog';panel.className='tab-panel';panel.innerHTML='<button class="meal-button secondary" id="closeFoodCatalog">← 내 주방</button><iframe title="공식 레시피·식품 영양정보 검색" src="food-catalog.html" style="width:100%;height:calc(100dvh - 170px);border:0;border-radius:18px;margin-top:12px"></iframe>';$('contentViewport').append(panel);$('closeFoodCatalog').onclick=()=>go('tabRecipes');}const frame=panel.querySelector('iframe');const target='food-catalog.html?view='+encodeURIComponent(mode)+(initialQuery?'&q='+encodeURIComponent(initialQuery):'');if(frame.getAttribute('src')!==target){frame.setAttribute('src',target);}go('tabFoodCatalog');
+ const origin=document.querySelector('.tab-panel.active');
+ if(origin&&origin.id!=='tabFoodCatalog')catalogReturnTab=origin.id;
+ let panel=$('tabFoodCatalog');if(!panel){panel=document.createElement('section');panel.id='tabFoodCatalog';panel.className='tab-panel';panel.innerHTML='<button class="meal-button secondary" id="closeFoodCatalog">← 돌아가기</button><iframe title="공식 레시피·식품 영양정보 검색" src="food-catalog.html" style="width:100%;height:calc(100dvh - 170px);border:0;border-radius:18px;margin-top:12px"></iframe>';$('contentViewport').append(panel);$('closeFoodCatalog').onclick=()=>go(catalogReturnTab);}const frame=panel.querySelector('iframe');const target='food-catalog.html?v=1.9&view='+encodeURIComponent(mode)+(initialQuery?'&q='+encodeURIComponent(initialQuery):'');if(frame.getAttribute('src')!==target){frame.setAttribute('src',target);}go('tabFoodCatalog');
 }
-document.addEventListener('click',e=>{const catalog=e.target.closest('[data-official-catalog]');if(catalog)officialCatalog(catalog.dataset.catalogMode||'recipes');});
+document.addEventListener('click',e=>{
+ if(e.target.closest('[data-home-food-search]')){
+  day=C.localDate();
+  officialCatalog('foods');
+  return;
+ }
+ const catalog=e.target.closest('[data-official-catalog]');
+ if(catalog)officialCatalog(catalog.dataset.catalogMode||'recipes');
+});
 document.addEventListener('health-food-import',e=>{
  const {type,payload:p}=e.detail||{};if(!p)return;
  try{
  if(type==='food'){
   const id='mfds-'+p.code;if(state.foods.some(x=>x.id===id)){notify('이미 내 식품에 저장한 음식이에요.');return;}
   if(mutate(s=>s.foods.unshift({id,name:p.name,nutrients:C.nutrientValues(p.nutrients),source:p.source}))){notify('내 식품에 저장했어요.');}
- }else if(type==='foodMeal'||type==='recipeMeal'){
-  entryEditor('lunch');const f=$('mealForm');f.elements.name.value=type==='foodMeal'?p.name:p.RCP_NM;
-  if(type==='foodMeal'){f.elements.grams.value=p.grams;const values=C.scale(p,p.grams);for(const k of C.nutrients)f.elements[k].value=values[k]??'';f.elements.memo.value=p.source;f.querySelector('details').open=true;}
-  else f.elements.memo.value='출처: 식품안전나라 COOKRCP01 #'+p.RCP_SEQ+' · 원본 중량 '+(p.INFO_WGT||'미제공')+'. 영양값은 분량 확인 전 자동 환산하지 않았습니다.';
+ }else if(type==='foodMeal'){
+  const returnTab=catalogReturnTab;
+  entryEditor('lunch',null,p,()=>go(returnTab));
+ }else if(type==='recipeMeal'){
+  entryEditor('lunch');
+  const form=$('mealForm');
+  form.elements.name.value=p.RCP_NM;
+  form.elements.memo.value='출처: 식품안전나라 COOKRCP01 #'+p.RCP_SEQ+' · 원본 중량 '+(p.INFO_WGT||'미제공')+'. 영양값은 분량 확인 전 자동 환산하지 않았습니다.';
  }else if(type==='recipe'){
   recipeEditor();const f=$('mealForm');f.elements.title.value=p.RCP_NM;f.elements.servings.value='';f.elements.steps.value=Array.from({length:20},(_,i)=>p['MANUAL'+String(i+1).padStart(2,'0')]).filter(Boolean).join('\n\n');
   f.elements.note.value=('출처: 식품안전나라 COOKRCP01 #'+p.RCP_SEQ+'\n원본 중량: '+(p.INFO_WGT||'미제공')+'\n재료 원문:\n'+p.RCP_PARTS_DTLS).slice(0,2000);
