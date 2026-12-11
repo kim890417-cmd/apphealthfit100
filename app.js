@@ -8,13 +8,7 @@
 // ==========================================
 const STORAGE_KEY = 'healthfit_app_data_v1';
 
-const DEFAULT_ROUTINES = [
-  { id: 'r1', name: '유산균 1포 복용', time: 'morning', tip: '기상 직후 미온수 1잔과 함께 복용 시 장 도달률 UP', done: false },
-  { id: 'r2', name: '종합비타민 / 비타민C', time: 'noon', tip: '점심 식사 직후 복용 (위장 장애 예방 및 흡수 촉진)', done: false },
-  { id: 'r3', name: '오메가3 (RTG)', time: 'noon', tip: '지방이 포함된 식후에 먹어야 흡수가 잘됩니다', done: false },
-  { id: 'r4', name: '마그네슘 섭취', time: 'evening', tip: '취침 1시간 전 복용 시 신경 안정 및 숙면에 도움', done: false },
-  { id: 'r5', name: '가벼운 스트레칭 10분', time: 'evening', tip: '하루 피로를 풀고 굳은 척추를 이완하세요', done: false }
-];
+const DEFAULT_ROUTINES = []; // 사용자가 직접 정한 체크만 표시합니다.
 
 const HEALTH_TIPS = [
   {
@@ -106,32 +100,24 @@ const ENCYCLOPEDIA_GUIDES = [
   }
 ];
 
+let editingRoutineId = null;
 let appState = {
   waterCurrent: 0,
   waterGoal: 2000,
   waterCupAmount: 250,
   waterBottleAmount: 500,
   routines: JSON.parse(JSON.stringify(DEFAULT_ROUTINES)),
-  weights: [
-    { date: '10/05', weight: 69.2, memo: '초기 측정', bmi: 22.8 },
-    { date: '10/07', weight: 68.8, memo: '유산소 후', bmi: 22.6 },
-    { date: '10/09', weight: 68.6, memo: '아침 공복', bmi: 22.5 },
-    { date: '10/11', weight: 68.2, memo: '오늘 측정', bmi: 22.4 }
-  ],
+  weights: [],
   userProfile: {
     height: 174,
     weight: 68.2,
     gender: 'male',
     age: 32
   },
-  streak: 3,
+  streak: 0,
   lastActiveDate: new Date().toISOString().substring(0, 10),
   soundEnabled: true,
-  historyLogs: [
-    { time: '오전 08:30', icon: '💧', title: '물 250ml 섭취', desc: '아침 기상 후 수분 보충' },
-    { time: '오전 08:32', icon: '💊', title: '유산균 복용 완료', desc: '아침 루틴 실천' },
-    { time: '오전 09:10', icon: '⚖️', title: '체중 68.2kg 기록', desc: '아침 공복 측정' }
-  ],
+  historyLogs: [],
   currentQuizIndex: 0
 };
 
@@ -228,24 +214,23 @@ function calculateDailyScore() {
   
   // 1. Water Intake (up to 30 pts)
   const waterRatio = Math.min(1, appState.waterCurrent / appState.waterGoal);
-  score += Math.round(waterRatio * 30);
+  score += Math.round(waterRatio * 35);
 
   // 2. Routines Completion (up to 40 pts)
   const totalRoutines = appState.routines.length;
   const doneRoutines = appState.routines.filter(r => r.done).length;
   if (totalRoutines > 0) {
-    score += Math.round((doneRoutines / totalRoutines) * 40);
+    score += Math.round((doneRoutines / totalRoutines) * 50);
   }
 
   // 3. Weight log present (15 pts)
   const todayStr = (new Date().getMonth() + 1) + '/' + new Date().getDate();
   const hasLoggedWeight = appState.weights.some(w => w.date === todayStr);
-  if (hasLoggedWeight || appState.weights.length > 0) {
+  if (hasLoggedWeight) {
     score += 15;
   }
 
-  // 4. Base health active bonus (15 pts)
-  score += 15;
+  // Score reflects recorded actions; opening the app alone adds no points.
 
   return Math.min(100, Math.max(0, score));
 }
@@ -266,9 +251,16 @@ function renderHomeDashboard() {
   }
 
   if (badgeEl) {
-    if (score >= 85) badgeEl.innerText = '오늘의 활력 상태: 최상 🌟';
-    else if (score >= 60) badgeEl.innerText = '오늘의 활력 상태: 양호 ✨';
+    if (score >= 85) badgeEl.innerText = '오늘의 실천을 꾸준히 기록했어요 🌿';
+    else if (score >= 60) badgeEl.innerText = '오늘의 실천을 쌓고 있어요';
     else badgeEl.innerText = '건강 루틴을 실천해 보세요! 💪';
+  }
+
+  if (summaryEl) {
+    const done = appState.routines.filter(r => r.done).length;
+    summaryEl.innerText = appState.waterCurrent === 0 && done === 0
+      ? '아직 기록이 없어요. 오늘의 물과 루틴을 남겨보세요.'
+      : `물 ${appState.waterCurrent.toLocaleString()}ml · 루틴 ${done}/${appState.routines.length}개 완료`;
   }
 
   // Water Widget
@@ -330,7 +322,7 @@ function renderHomeDashboard() {
     const total = appState.routines.length;
     const done = appState.routines.filter(r => r.done).length;
     const progressSub = document.getElementById('routineProgressSub');
-    if (progressSub) progressSub.innerText = `${total}개 중 ${done}개 완료`;
+    if (progressSub) progressSub.innerText = total ? `${total}개 중 ${done}개 완료 · 항목은 직접 바꿀 수 있어요` : '물·영양제·운동 등 원하는 항목을 추가하세요';
   }
 
   refreshIcons();
@@ -378,17 +370,29 @@ function renderRoutinesTab() {
           <div class="card-routine-tip">${r.tip || '매일 꾸준한 실천이 건강을 바꿉니다'}</div>
         </div>
       </div>
-      <button class="icon-btn btn-del-routine" style="width:28px; height:28px; opacity:0.6;" title="삭제">&times;</button>
+      <div class="routine-card-actions"><button class="icon-btn btn-edit-routine" type="button" title="항목 수정" aria-label="${r.name} 수정">수정</button><button class="icon-btn btn-del-routine" type="button" title="삭제" aria-label="${r.name} 삭제">×</button></div>
     `;
 
     // Toggle click
     card.addEventListener('click', (e) => {
-      if (e.target.classList.contains('btn-del-routine')) return;
+      if (e.target.closest('.btn-del-routine, .btn-edit-routine')) return;
       r.done = !r.done;
       if (r.done) playChimeSound();
       saveState();
       renderHomeDashboard();
       renderRoutinesTab();
+    });
+
+    // Edit click
+    card.querySelector('.btn-edit-routine').addEventListener('click', (e) => {
+      e.stopPropagation();
+      editingRoutineId = r.id;
+      document.getElementById('inputRoutineName').value = r.name;
+      document.getElementById('selectRoutineTime').value = r.time;
+      document.getElementById('inputRoutineTip').value = r.tip || '';
+      document.querySelector('#modalAddRoutine .modal-header h3').textContent = '오늘 체크 항목 수정';
+      document.getElementById('btnSaveRoutine').textContent = '수정 저장';
+      document.getElementById('modalAddRoutine').classList.add('active');
     });
 
     // Delete click
@@ -720,9 +724,9 @@ function initCalculators() {
       const resArea = document.getElementById('resultWaterArea');
       resArea.style.display = 'block';
       resArea.innerHTML = `
-        <span class="result-badge" style="background:#e0f2fe; color:#0284c7;">하루 권장 수분 섭취량</span>
+        <span class="result-badge" style="background:#e0f2fe; color:#0284c7;">하루 수분 섭취 참고량</span>
         <div class="result-main-val" style="color:#0284c7;">${rec.toLocaleString()} <span style="font-size:1rem;">ml</span></div>
-        <p style="font-size:0.83rem; color:#475569;">일반 250ml 컵 기준 약 <strong>${(rec / 250).toFixed(1)}잔</strong>에 해당합니다.</p>
+        <p style="font-size:0.83rem; color:#475569;">일반 250ml 컵 기준 약 <strong>${(rec / 250).toFixed(1)}잔</strong>에 해당합니다. 간단한 참고 계산값이며 실제 필요량은 식사·활동·건강 상태에 따라 달라질 수 있어요.</p>
         <button class="btn btn-sm btn-secondary" id="btnApplyWaterGoal" style="margin-top:10px;">
           이 수치를 오늘의 물 목표로 적용하기
         </button>
@@ -1059,6 +1063,15 @@ function setupEventListeners() {
   });
 
   // Go to routine tab link on Home
+  const btnAddHomeRoutine = document.getElementById('btnAddHomeRoutine');
+  if (btnAddHomeRoutine) btnAddHomeRoutine.addEventListener('click', () => document.getElementById('btnAddNewRoutine')?.click());
+
+  const btnOpenWaterCalc = document.getElementById('btnOpenWaterCalc');
+  if (btnOpenWaterCalc) btnOpenWaterCalc.addEventListener('click', () => {
+    document.querySelector('.nav-item[data-tab="tabCalculators"]')?.click();
+    setTimeout(() => document.querySelector('[data-calc="water"]')?.click(), 80);
+  });
+
   const btnGoToRoutine = document.getElementById('btnGoToRoutineTab');
   if (btnGoToRoutine) {
     btnGoToRoutine.addEventListener('click', () => {
@@ -1176,11 +1189,17 @@ function setupEventListeners() {
 
   if (btnAddNewRoutine) {
     btnAddNewRoutine.addEventListener('click', () => {
+      editingRoutineId = null;
+      document.getElementById('inputRoutineName').value = '';
+      document.getElementById('selectRoutineTime').value = 'morning';
+      document.getElementById('inputRoutineTip').value = '';
+      document.querySelector('#modalAddRoutine .modal-header h3').textContent = '내 오늘 체크 항목 추가';
+      document.getElementById('btnSaveRoutine').textContent = '추가하기';
       modalAddRoutine.classList.add('active');
     });
   }
 
-  const closeAddRoutineModal = () => modalAddRoutine.classList.remove('active');
+  const closeAddRoutineModal = () => { modalAddRoutine.classList.remove('active'); editingRoutineId = null; };
   if (btnCloseAddRoutine) btnCloseAddRoutine.addEventListener('click', closeAddRoutineModal);
   if (btnCancelAddRoutine) btnCancelAddRoutine.addEventListener('click', closeAddRoutineModal);
 
@@ -1195,13 +1214,13 @@ function setupEventListeners() {
         return;
       }
 
-      appState.routines.push({
-        id: 'r_' + Date.now(),
-        name,
-        time,
-        tip: tip || '꾸준한 습관이 건강을 만듭니다',
-        done: false
-      });
+      if (editingRoutineId) {
+        const routine = appState.routines.find(r => r.id === editingRoutineId);
+        if (routine) Object.assign(routine, { name, time, tip });
+      } else {
+        appState.routines.push({ id: 'r_' + Date.now(), name, time, tip, done: false });
+      }
+      editingRoutineId = null;
       saveState();
       closeAddRoutineModal();
       renderHomeDashboard();

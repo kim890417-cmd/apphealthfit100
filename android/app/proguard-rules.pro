@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve the explicit local document-export bridge.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -1,10 +1,31 @@
-name: Build Android App Bundle (.aab)
+name: Build & Deploy Android App Bundle (.aab)
 
 on:
   workflow_dispatch:
+    inputs:
+      track:
+        description: 'Google Play 트랙 (internal, alpha, beta, production)'
+        required: true
+        default: 'internal'
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      status:
+        description: '출시 상태 (completed=즉시 배포/제출, draft=임시저장)'
+        required: true
+        default: 'completed'
+        type: choice
+        options:
+          - completed
+          - draft
   push:
     branches:
       - main
+    tags:
+      - 'v*'
 
 jobs:
   build:
@@ -50,6 +71,16 @@ jobs:
       - name: Upload AAB Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: healthfit-release-v1.4-aab
+          name: healthfit-release-aab
           path: android/app/build/outputs/bundle/release/*.aab
           retention-days: 30
+
+      - name: Upload AAB to Google Play Console
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.healthfit100.app
+          releaseFiles: android/app/build/outputs/bundle/release/*.aab
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}

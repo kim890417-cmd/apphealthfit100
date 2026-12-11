@@ -1,8 +1,17 @@
 node_modules/
 .gradle/
 build/
+android/build/
 android/app/build/
 android/.gradle/
 android/local.properties
+android/capacitor-cordova-android-plugins/build/
 *.log
 *.aab
+*.apk
+
+/settings/
+backups/
+작업백업/
+출시/
+미리보기_노트식단_20261031/
